@@ -1,0 +1,7 @@
+.env
+.env.example
+.cache/
+case_runs/
+__pycache__/
+*.py[cod]
+.DS_Store

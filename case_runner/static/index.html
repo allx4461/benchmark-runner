@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тест-кейсы</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+    --accent: #2f6fed; --ok: #1a8a4a; --part: #b7791f; --fail: #c53030; --run: #2f6fed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171c; --card: #1d2128; --text: #e6e8ec; --muted: #9aa1ad; --line: #2c313a;
+            --accent: #6b9bff; --ok: #4cc27f; --part: #e0a84a; --fail: #f07171; --run: #6b9bff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .banner { border-left: 4px solid var(--fail); }
+  .token-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .token-form input { flex: 1; min-width: 220px; font: inherit; padding: 8px 10px; border-radius: 8px;
+                      border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .msg-error { color: var(--fail); margin-top: 8px; font-size: 14px; }
+  .msg-ok { color: var(--ok); margin-top: 8px; font-size: 14px; }
+  .linkbtn { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; text-decoration: underline; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .cases { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin: 12px 0; }
+  label.case { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 1px solid var(--line);
+               border-radius: 8px; cursor: pointer; }
+  label.case.off { opacity: .55; cursor: not-allowed; }
+  .cid { font-weight: 600; }
+  .ctitle, .hint { color: var(--muted); font-size: 13px; }
+  button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .stage { font-weight: 600; white-space: nowrap; }
+  .s-done { color: var(--ok); } .s-error { color: var(--fail); } .s-sync, .s-eval, .s-upload { color: var(--run); }
+  .s-queued { color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; margin: 1px 2px 1px 0;
+          border: 1px solid currentColor; }
+  .p-ok { color: var(--ok); } .p-part { color: var(--part); } .p-fail { color: var(--fail); } .p-na { color: var(--muted); }
+  details pre { white-space: pre-wrap; font-size: 12px; color: var(--muted); max-height: 220px; overflow: auto; margin: 6px 0 0; }
+  a { color: var(--accent); }
+  .table-wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Тест-кейсы</h1>
+  <div class="sub"><span id="storage">Проверяю доступ к хранилищу…</span>
+    <button class="linkbtn" id="changeToken" type="button" hidden>сменить токен</button></div>
+
+  <div class="card banner" id="banner" hidden></div>
+
+  <div class="card">
+    <div class="row">
+      <strong>Кейсы</strong>
+      <button id="all" type="button">Выбрать все</button>
+      <button id="none" type="button">Снять выбор</button>
+      <span style="flex:1"></span>
+      <button class="primary" id="start" type="button" disabled>Запустить</button>
+    </div>
+    <div class="cases" id="cases"></div>
+    <div class="hint">Корпус каждого кейса скачивается с Диска (только изменённые файлы), оценка идёт параллельно,
+      отчёт и metrics.json каждого кейса загружаются на Диск в папку кейса «Отчёты/Запуски скрипта/&lt;запуск&gt;»,
+      общая сводка — в «_Сводки».</div>
+  </div>
+
+  <div class="card" id="runCard" hidden>
+    <div class="row"><strong id="runTitle"></strong><span class="hint" id="runMeta"></span>
+      <span style="flex:1"></span><span id="summaryLink"></span></div>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Кейс</th><th>Этап</th><th>Результат</th><th>Время</th></tr></thead>
+      <tbody id="runRows"></tbody>
+    </table>
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let cases = [], pollTimer = null;
+const PILL = {"Пройден": "p-ok", "Частично пройден": "p-part", "Провален": "p-fail"};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function loadCases() {
+  const r = await fetch("/api/cases").then(r => r.json());
+  cases = r.cases;
+  $("storage").textContent = "Хранилище: " + r.status.storage;
+  $("changeToken").hidden = !r.status.can_change_token;
+  if (r.status.auth_required) showTokenForm(r.status.error, r.status.help);
+  else if (!r.status.ok) showBanner("<strong>Нет доступа к хранилищу.</strong> " + esc(r.status.error) +
+      "<div class='hint'>Проверьте YADISK_ROOT в файле .env и подключение к интернету, затем обновите страницу.</div>");
+  else $("banner").hidden = true;
+  $("cases").innerHTML = cases.map(c => {
+    const ok = c.on_disk && c.has_code;
+    const why = !c.has_code ? "на Диске нет кода оценки (evaluation/main.py)" : esc(c.title);
+    return `<label class="case ${ok ? "" : "off"}"><input type="checkbox" value="${esc(c.id)}" ${ok ? "checked" : "disabled"}>
+      <span><span class="cid">${esc(c.id)}</span><br><span class="ctitle">${why}</span></span></label>`;
+  }).join("");
+  $("cases").onchange = updateStart;
+  updateStart();
+  if (r.running) poll(r.running);
+}
+
+function showBanner(html) { $("banner").innerHTML = html; $("banner").hidden = false; }
+
+function showTokenForm(reason, help) {
+  showBanner(`<strong>Нужна авторизация в Яндекс Диске.</strong> ${esc(reason || "")}
+    <form class="token-form" id="tokenForm" autocomplete="off">
+      <input type="password" id="tokenInput" placeholder="Вставьте токен (начинается с y0_)" aria-label="Токен Яндекс Диска">
+      <button class="primary" type="submit">Сохранить</button>
+    </form>
+    <div id="tokenMsg"></div>
+    <div class="hint" style="margin-top:8px">${esc(help || "")} Токен проверяется у Яндекса и сохраняется в файл .env на этом компьютере.</div>`);
+  $("tokenInput").focus();
+  $("tokenForm").onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.submitter; btn.disabled = true;
+    $("tokenMsg").className = "hint"; $("tokenMsg").textContent = "Проверяю…";
+    const r = await fetch("/api/token", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: $("tokenInput").value})});
+    const data = await r.json();
+    btn.disabled = false;
+    if (!r.ok) { $("tokenMsg").className = "msg-error"; $("tokenMsg").textContent = data.error; return; }
+    $("tokenInput").value = "";
+    $("tokenMsg").className = "msg-ok";
+    $("tokenMsg").textContent = "Токен сохранён" + (data.user ? ` — Диск: ${data.user}` : "") + ". Загружаю кейсы…";
+    setTimeout(loadCases, 600);
+  };
+}
+$("changeToken").onclick = () => showTokenForm("Введите новый токен — он заменит текущий.", "");
+
+function selected() { return [...document.querySelectorAll("#cases input:checked")].map(i => i.value); }
+function updateStart(running) {
+  $("start").disabled = running === true || !selected().length;
+}
+$("all").onclick = () => { document.querySelectorAll("#cases input:not(:disabled)").forEach(i => i.checked = true); updateStart(); };
+$("none").onclick = () => { document.querySelectorAll("#cases input").forEach(i => i.checked = false); updateStart(); };
+
+$("start").onclick = async () => {
+  updateStart(true);
+  const r = await fetch("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"},
+                                      body: JSON.stringify({cases: selected()})});
+  const data = await r.json();
+  if (!r.ok) { alert(data.error); updateStart(); return; }
+  poll(data.id);
+};
+
+function poll(id) {
+  clearTimeout(pollTimer);
+  fetch("/api/runs/" + id).then(r => r.json()).then(s => {
+    render(s);
+    if (!s.finished) { updateStart(true); pollTimer = setTimeout(() => poll(id), 1000); }
+    else updateStart();
+  });
+}
+
+function result(c) {
+  if (c.error) return `<span class="s-error">${esc(c.error)}</span>`;
+  if (!c.summary) return "";
+  const rows = Object.entries(c.summary).map(([platform, dirs]) =>
+    `<div><strong>${esc(platform)}</strong> ` + Object.entries(dirs).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) =>
+      `<span class="pill ${PILL[v] || "p-na"}" title="${esc(v)}">${esc(k)}</span>`).join("") + "</div>").join("");
+  const acc = c.accuracy != null ? `<div class="hint">Accuracy ${c.accuracy.toFixed(1).replace(".", ",")}%</div>` : "";
+  const rep = c.report ? `<a href="${esc(c.report)}" target="_blank" rel="noopener">отчёт</a>` : "";
+  return rows + acc + rep;
+}
+
+function render(s) {
+  $("runCard").hidden = false;
+  $("runTitle").textContent = "Запуск " + s.id;
+  const done = Object.values(s.cases).filter(c => c.stage === "done" || c.stage === "error").length;
+  $("runMeta").textContent = ` · ${done} из ${Object.keys(s.cases).length} · ${s.elapsed} с` + (s.finished ? " · завершён" : "");
+  $("summaryLink").innerHTML = s.summary_link ? `<a href="${esc(s.summary_link)}" target="_blank" rel="noopener">Сводка на Диске</a>` : "";
+  // таблица перерисовывается каждую секунду — раскрытые логи и их прокрутку сохраняем
+  const opened = {};
+  document.querySelectorAll("#runRows details[open]").forEach(d => {
+    const pre = d.querySelector("pre");
+    opened[d.dataset.case] = {top: pre.scrollTop, bottom: pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4};
+  });
+  $("runRows").innerHTML = Object.entries(s.cases).map(([id, c]) => `<tr>
+    <td><strong>${esc(id)}</strong></td>
+    <td><span class="stage s-${c.stage}">${esc(c.stage_label)}</span>
+        <details data-case="${esc(id)}"${id in opened ? " open" : ""}><summary class="hint">лог</summary><pre>${esc(c.log.join("\n"))}</pre></details></td>
+    <td>${result(c)}</td>
+    <td>${c.duration != null ? c.duration + " с" : ""}</td></tr>`).join("");
+  document.querySelectorAll("#runRows details[open]").forEach(d => {
+    const pre = d.querySelector("pre"), o = opened[d.dataset.case];
+    pre.scrollTop = o.bottom ? pre.scrollHeight : o.top;   // внизу лога — следуем за новыми строками
+  });
+}
+
+loadCases();
+</script>
+</body>
+</html>
