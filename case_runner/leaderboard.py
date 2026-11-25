@@ -75,7 +75,7 @@ def prepare(runs_dir, run_id, case, tested_on, tested_on_by_platform=None):
         marker = json.loads(files[0].read_text(encoding="utf-8"))
         result = json.loads(files[1].read_text(encoding="utf-8"),
                             parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
-        report = files[2].read_text(encoding="utf-8")
+        report = files[2].read_text(encoding="utf-8") if files[2].is_file() else ""
     except (OSError, ValueError) as error:
         raise SubmissionError(f"не удалось прочитать результат оценщика: {error}") from None
     if (not isinstance(marker, dict) or marker.get("case") != case or marker.get("run_id") != run_id
@@ -89,6 +89,31 @@ def prepare(runs_dir, run_id, case, tested_on, tested_on_by_platform=None):
             raise SubmissionError(str(error)) from None
     if not isinstance(result, dict):
         raise SubmissionError("leaderboard.json должен содержать объект")
+    if result.get("format") == "v2":
+        allowed = {"format", "case", "run_id", "tested_on", "tested_on_by_platform", "computed_at", "platforms"}
+        extra = set(result) - allowed
+        if extra:
+            raise SubmissionError(f"неизвестные поля leaderboard v2: {sorted(extra)}")
+        platforms = result.get("platforms")
+        if not isinstance(platforms, dict) or not platforms:
+            raise SubmissionError("platforms должен быть непустым объектом")
+        for platform, score in platforms.items():
+            if not isinstance(platform, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", platform):
+                raise SubmissionError("некорректный идентификатор платформы")
+            if not _number(score) or not 0 <= score <= 100:
+                raise SubmissionError("балл платформы должен быть числом от 0 до 100")
+        payload = {
+            "format": "v2",
+            "case": case,
+            "run_id": run_id,
+            "tested_on": tested_on,
+            "platforms": platforms,
+        }
+        if tested_on_by_platform is not None:
+            payload["tested_on_by_platform"] = tested_on_by_platform
+        if marker.get("computed_at"):
+            payload["computed_at"] = marker["computed_at"]
+        return payload
     extra = set(result) - {"format", "directions", "results", "coverage", "script_version", "etalon_revision"}
     if extra or result.get("format") != "v1":
         raise SubmissionError(f"неизвестная версия или поля leaderboard.json: {sorted(extra)}")

@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from . import summary
 from .cases import has_results, load_manifest
-from .score import ScoreError, leaderboard_v1, score
+from .score import ScoreError, leaderboard_v2, score
 from .storage import StorageError
 from . import gaz001
 
@@ -169,7 +169,7 @@ class Run:
         with open(os.path.join(out, "composite.json"), "w", encoding="utf-8") as fh:
             json.dump(scored, fh, ensure_ascii=False, indent=2)
         self._set(case, composite=rows)
-        payload, notes = leaderboard_v1(scored["results"])
+        payload, notes = leaderboard_v2(scored["results"])
         for note in notes:
             self._log(case, note)
         target = os.path.join(out, "leaderboard.json")

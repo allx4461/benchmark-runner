@@ -50,20 +50,15 @@ def score(case_dir, case, metrics):
     return {"results": results, "warnings": warnings}
 
 
-def leaderboard_v1(results):
-    """Контракт бэка v1: одно направление «композит» (вес 1), значение платформы = среднее композитов треков A и B.
-    Платформа без обоих треков или с пустым композитом в payload не попадает. Возвращает (payload|None, notes)."""
-    values, notes = [], []
+def leaderboard_v2(results):
+    """Компактный контракт бэка v2: один балл платформы по среднему композитов треков A и B."""
+    platforms, notes = {}, []
     for platform, tracks in sorted(results.items()):
         composites = {t: r["composite"] for t, r in tracks.items() if t in ("A", "B")}
         if set(composites) != {"A", "B"} or None in composites.values():
             notes.append(f"{platform}: композит не передан — нужны оба трека A и B с полным композитом")
             continue
-        mean = sum(composites.values()) / 2
-        values.append({"platform": platform, "direction": "composite", "raw": mean, "norm": mean / 100,
-                       "status": "na"})  # порога композита в паспортах нет
-    if not values:
+        platforms[platform] = round(sum(composites.values()) / 2, 6)
+    if not platforms:
         return None, notes
-    return {"format": "v1", "results": values, "directions": [{
-        "code": "composite", "name": "Композит кейса",
-        "metric": "Среднее композитов треков A и B; композит трека — по весам паспорта, 0–100", "weight": 1}]}, notes
+    return {"format": "v2", "platforms": platforms}, notes
