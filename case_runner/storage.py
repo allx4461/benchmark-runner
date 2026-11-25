@@ -357,7 +357,11 @@ class YandexDisk(Storage):
         scheme, path = self._abs(rel).split(":", 1)
         parts = [p for p in path.split("/") if p]
         for i in range(1, len(parts) + 1):
-            self._api("PUT", "/resources", ok=(201, 409), path=f"{scheme}:/" + "/".join(parts[:i]))
+            path = f"{scheme}:/" + "/".join(parts[:i])
+            try:  # PUT на существующую папку Диск отвечает 423 (Resource is locked), поэтому сначала проверяем
+                self._api("GET", "/resources", path=path, limit=0, fields="name")
+            except NotFound:
+                self._api("PUT", "/resources", ok=(201, 409), path=path)
 
     def delete(self, rel):
         # без permanently — в Корзину Диска, можно восстановить

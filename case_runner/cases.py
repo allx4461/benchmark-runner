@@ -35,10 +35,24 @@ def load_manifest(case_dir):
     }
 
 
+RESULT_DIRS = ("Результаты тестирования", "Результаты прогонов")
+DUPLICATE = re.compile(r"\s\(\d+\)$")  # копии папок на Диске: «GAZ-001 (1)»
+
+
+def has_results(case_dir):
+    """Есть ли в папке кейса хоть один файл результатов прогонов (скрытые не считаем)."""
+    for name in RESULT_DIRS:
+        for _, _, files in os.walk(os.path.join(case_dir, name)):
+            if any(not f.startswith((".", "~$")) for f in files):
+                return True
+    return False
+
+
 def remote_cases(storage, settings):
     """[{id, has_code, title}] — папки кейсов на хранилище; title из локального кэша, если есть."""
     names = [d for d in storage.dirs()
-             if d not in (settings.reports_dir, settings.summaries_dir) and not d.startswith((".", "_"))]
+             if d not in (settings.reports_dir, settings.summaries_dir) and not d.startswith((".", "_"))
+             and not DUPLICATE.search(d)]
 
     def has_code(name):
         try:

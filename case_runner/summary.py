@@ -22,8 +22,10 @@ def build(run_id, results, links):
     """results: {кейс: {"state", "metrics", "error", "duration"}}; links: {кейс: ссылка на отчёт}."""
     lines = [f"# Сводка запуска тест-кейсов {run_id}", ""]
     done = {c: r for c, r in results.items() if r.get("metrics")}
-    failed = {c: r for c, r in results.items() if not r.get("metrics")}
-    lines.append(f"Кейсов: {len(results)} · оценено: {len(done)} · с ошибкой: {len(failed)}")
+    skipped = {c: r for c, r in results.items() if r.get("stage") == "skipped"}
+    failed = {c: r for c, r in results.items() if not r.get("metrics") and c not in skipped}
+    lines.append(f"Кейсов: {len(results)} · оценено: {len(done)} · пропущено (нет данных): {len(skipped)}"
+                 f" · с ошибкой: {len(failed)}")
     lines.append("")
     lines += ["## Итог по кейсам", "",
               "| Кейс | Платформа | Accuracy, % | Пройдено направлений | Отчёт |",
@@ -48,6 +50,10 @@ def build(run_id, results, links):
             lines.append(f"| {platform} | " + " | ".join(_cell(dirs.get(k)) for k in keys) + " |")
         lines.append("")
 
+    if skipped:
+        lines += ["## Пропущены (нет данных)", ""]
+        lines += [f"- **{case}**: {r.get('note')}" for case, r in sorted(skipped.items())]
+        lines.append("")
     if failed:
         lines += ["## Ошибки", ""]
         for case, r in sorted(failed.items()):

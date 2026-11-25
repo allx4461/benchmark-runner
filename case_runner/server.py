@@ -10,6 +10,7 @@ from .config import load_settings
 from .runner import Run
 from .auth import TOKEN_HELP, verify_and_save
 from .storage import AuthError, StorageError, make_storage
+from .leaderboard import SubmissionError, prepare, submit
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 RUNS = {}
@@ -65,8 +66,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
 
     def do_POST(self):
-        if self.path not in ("/api/runs", "/api/token"):
+        if self.path not in ("/api/runs", "/api/token", "/api/leaderboard"):
             return self._json({"error": "not found"}, 404)
+        if self.path == "/api/leaderboard":
+            host = self.headers.get("Host", "")
+            port = self.server.server_port
+            if (host not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                    or self.headers.get("Origin") != f"http://{host}"
+                    or self.headers.get_content_type() != "application/json"):
+                return self._json({"error": "forbidden"}, 403)
         # защита от запросов с чужих страниц: только с самой страницы раннера
         origin = self.headers.get("Origin", "")
         if origin and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
@@ -76,6 +84,23 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             return self._json({"error": "некорректный запрос"}, 400)
+        if not isinstance(req, dict):
+            return self._json({"error": "ожидается объект JSON"}, 400)
+        if self.path == "/api/leaderboard":
+            run_id = req.get("run_id")
+            run = RUNS.get(run_id) if isinstance(run_id, str) else None
+            case = req.get("case")
+            if not run or not isinstance(case, str) or case not in run.state or run.state[case]["stage"] != "done":
+                return self._json({"error": "нет завершённого результата этого кейса"}, 400)
+            try:
+                payload = prepare(run.settings.runs_dir, run.id, case, req.get("tested_on"),
+                                  req.get("tested_on_by_platform"))
+                upload_id = submit(req.get("url", ""), req.get("username"), req.get("password"), payload)
+            except (SubmissionError, TypeError) as e:
+                return self._json({"error": str(e)}, 400)
+            warning = (payload["report_md"].split("## Примечания адаптера лидерборда", 1)[-1].strip()
+                       if case == "GAZ-001" else None)
+            return self._json({"upload_id": upload_id, "warning": warning})
         if self.path == "/api/token":
             try:
                 user = verify_and_save(req.get("token"))

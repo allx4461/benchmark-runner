@@ -13,6 +13,7 @@
 --local <папка> — использовать локальную папку вместо Диска (проверка без сети).
 """
 import argparse
+import getpass
 import glob
 import os
 import shutil
@@ -24,6 +25,7 @@ from .runner import Run
 from .auth import prompt_token
 from .storage import AuthError, StorageError, make_storage
 from .validate import validate
+from .leaderboard import SubmissionError, prepare, submit
 
 # «Структура кейса» v1.2 (Яндекс Диск, с 13.11.2026)
 CASE_DIRS = ("Входные данные", "Эталон", "Скиллы и промпты", "Отчёты", "Архив") + tuple(
@@ -107,12 +109,36 @@ def _main():
     p = sub.add_parser("push")
     p.add_argument("cases", nargs="+")
     p.add_argument("--no-check", action="store_true", help="не проверять код оценки перед загрузкой")
+    p = sub.add_parser("send-leaderboard", help="отправить один результат в черновик лидерборда")
+    p.add_argument("run_id")
+    p.add_argument("case")
+    p.add_argument("--url", required=True, help="базовый адрес лидерборда")
+    p.add_argument("--tested-on", required=True, help="фактическая дата тестирования ГГГГ-ММ-ДД")
+    p.add_argument("--platform-date", action="append", default=[], metavar="ПЛАТФОРМА=ДАТА")
+    p.add_argument("--username", required=True, help="логин администратора")
     sub.add_parser("reset")
     args = ap.parse_args()
 
     if args.local:
         os.environ["CASES_LOCAL_DISK"] = os.path.abspath(args.local)
     settings = load_settings()
+    if args.cmd == "send-leaderboard":
+        try:
+            dates = {}
+            for entry in args.platform_date:
+                platform, separator, day = entry.partition("=")
+                if not separator or platform in dates:
+                    raise SubmissionError("--platform-date: ожидается уникальная ПЛАТФОРМА=ГГГГ-ММ-ДД")
+                dates[platform] = day
+            payload = prepare(settings.runs_dir, args.run_id, args.case, args.tested_on, dates or None)
+            if args.case == "GAZ-001":
+                print(payload["report_md"].split("## Примечания адаптера лидерборда", 1)[-1].strip())
+            password = getpass.getpass("Пароль администратора лидерборда: ")
+            upload_id = submit(args.url, args.username, password, payload)
+            print(f"Создан или найден черновик #{upload_id}; публикация выполняется отдельно.")
+            return 0
+        except SubmissionError as error:
+            sys.exit(str(error))
     if args.cmd == "serve":
         from .server import serve
         return serve(args.port, args.open)
@@ -171,9 +197,9 @@ def _main():
     run.execute()
     snap = run.snapshot()
     for c, s in snap["cases"].items():
-        print(f"  {c:12} {s['stage_label']:10} {s['duration'] or 0}с  {s['error'] or s['report']}")
+        print(f"  {c:12} {s['stage_label']:10} {s['duration'] or 0}с  {s['error'] or s['note'] or s['report']}")
     print(f"Сводка: {snap['summary_link'] or os.path.join(run.local_dir, 'СВОДКА.md')}")
-    return 0 if all(s["stage"] == "done" for s in snap["cases"].values()) else 1
+    return 0 if all(s["stage"] in ("done", "skipped") for s in snap["cases"].values()) else 1
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
 поэтому main.py запускается из локальной копии кейса и находит данные по своим путям.
 """
 import json
+import hashlib
 import os
 import subprocess
 import sys
@@ -13,20 +14,24 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
 
 from . import summary
-from .cases import load_manifest
+from .cases import has_results, load_manifest
+from .score import ScoreError, leaderboard_v1, score
 from .storage import StorageError
+from . import gaz001
 
 STAGES = {"queued": "в очереди", "sync": "синхронизация", "eval": "оценка",
-          "upload": "загрузка отчёта", "done": "готово", "error": "ошибка"}
+          "upload": "загрузка отчёта", "done": "готово", "skipped": "пропущен", "error": "ошибка"}
 
 
 class Run:
     """Состояние одного запуска; читается веб-страницей, пока запуск идёт."""
 
     def __init__(self, case_ids, settings, storage):
-        self.id = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        self.id = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + "_" + uuid4().hex
         self.settings = settings
         self.storage = storage
         if not case_ids:
@@ -35,7 +40,8 @@ class Run:
         self.local_dir = os.path.join(settings.runs_dir, self.id)
         self.lock = threading.Lock()
         self.state = {c: {"stage": "queued", "log": [], "metrics": None, "error": None,
-                          "duration": None, "report": None} for c in self.case_ids}
+                          "duration": None, "report": None, "note": None,
+                          "composite": None, "composite_error": None} for c in self.case_ids}
         self.finished = False
         self.summary_link = None
         self.started = time.time()
@@ -54,7 +60,8 @@ class Run:
             cases = {}
             for c, s in self.state.items():
                 cases[c] = {"stage": s["stage"], "stage_label": STAGES[s["stage"]],
-                            "log": s["log"][-200:], "error": s["error"], "duration": s["duration"],
+                            "log": s["log"][-200:], "error": s["error"], "note": s["note"], "composite": s["composite"],
+                            "composite_error": s["composite_error"], "duration": s["duration"],
                             "report": s["report"],
                             "summary": summary.statuses(s["metrics"]) if s["metrics"] else None,
                             "accuracy": (s["metrics"] or {}).get("accuracy")}
@@ -87,17 +94,27 @@ class Run:
             self._log(case, f"корпус: файлов {stats['files']}, скачано {stats['downloaded']}, "
                             f"удалено {stats['removed']}")
 
-            self._set(case, stage="eval")
             meta = load_manifest(work)
             if not meta:
-                raise RuntimeError("на Диске нет кода оценки (evaluation/main.py)")
+                return self._skip(case, "на Диске нет кода оценки (evaluation/main.py)")
+            if not has_results(work):
+                return self._skip(case, "на Диске нет результатов прогонов — оценивать нечего")
+            self._set(case, stage="eval")
             out = os.path.join(self.local_dir, case)
             cmd = [sys.executable, meta["main"], "--out", out] + meta["args"]
             timeout = meta["timeout"] or self.settings.timeout
+            def evaluation_hashes():
+                paths = (Path(work) / "evaluation" / name for name in gaz001.FILES)
+                return {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                        for path in paths if path.is_file()}
+            hashes = evaluation_hashes() if case == "GAZ-001" else None
+            computed_at = datetime.now().astimezone().isoformat()
             proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout,
                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             with open(os.path.join(self.local_dir, f"{case}.log"), "w", encoding="utf-8") as fh:
                 fh.write(proc.stdout + "\n--- stderr ---\n" + proc.stderr)
+            if proc.returncode not in (0, 1):
+                raise RuntimeError(f"оценщик завершился с кодом {proc.returncode}; см. лог")
             metrics_path = os.path.join(out, "metrics.json")
             if not os.path.exists(metrics_path):
                 tail = (proc.stderr or proc.stdout).strip().splitlines()[-3:]
@@ -107,12 +124,17 @@ class Run:
             self._set(case, metrics=metrics)
             self._log(case, "оценка завершена" + (", есть непройденные направления"
                                                   if proc.returncode else ", все направления пройдены"))
+            self._score(case, work, out, metrics)
 
             self._set(case, stage="upload")
             remote = self.report_path(case)
             self.storage.mkdir(self.report_dir(case))
             self.storage.upload(os.path.join(out, "report.md"), remote)
             self.storage.upload(metrics_path, f"{self.report_dir(case)}/metrics.json")
+            with open(os.path.join(out, "_runner_result.json"), "w", encoding="utf-8") as fh:
+                json.dump({"case": case, "run_id": self.id, "exit_code": proc.returncode,
+                           "computed_at": computed_at, "evaluator_hashes": hashes,
+                           "evaluator_unchanged": hashes == evaluation_hashes() if hashes is not None else None}, fh)
             self._set(case, report=self.storage.link(remote))
             self._log(case, f"отчёт загружен: {remote}")
             self._set(case, stage="done")
@@ -127,6 +149,38 @@ class Run:
                 # чтобы причину было видно и после закрытия страницы
                 with open(os.path.join(self.local_dir, f"{case}.log"), "a", encoding="utf-8") as fh:
                     fh.write("\n--- ошибка запуска ---\n" + self.state[case]["error"] + "\n")
+
+    def _score(self, case, work, out, metrics):
+        # композит — дополнение к оценке: его ошибки не должны ронять кейс
+        try:
+            scored = score(work, case, metrics)
+        except ScoreError as error:
+            self._set(case, composite_error=str(error))
+            self._log(case, "композит не посчитан: " + str(error))
+            return
+        for warning in scored["warnings"]:
+            self._log(case, "внимание: " + warning)
+        rows = [{"platform": p, "track": t, "composite": r["composite"], "missing": r["missing"]}
+                for p, tracks in scored["results"].items() for t, r in tracks.items()]
+        for row in rows:
+            self._log(case, f"композит {row['platform']} {row['track']}: "
+                      + (f"{row['composite']:.1f}" if row["composite"] is not None
+                         else "пуст, нет направлений " + ", ".join(m.rsplit("-", 1)[-1] for m in row["missing"])))
+        with open(os.path.join(out, "composite.json"), "w", encoding="utf-8") as fh:
+            json.dump(scored, fh, ensure_ascii=False, indent=2)
+        self._set(case, composite=rows)
+        payload, notes = leaderboard_v1(scored["results"])
+        for note in notes:
+            self._log(case, note)
+        target = os.path.join(out, "leaderboard.json")
+        if payload and not os.path.exists(target):  # leaderboard.json самого оценщика главнее
+            with open(target, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+
+    def _skip(self, case, reason):
+        # нехватка данных — не ошибка запуска: кейс не оценивается и не попадает в «ошибки»
+        self._set(case, stage="skipped", note=reason)
+        self._log(case, "пропущен: " + reason)
 
     def _write_summary(self):
         # сводка лежит в <root>/_Сводки/, отчёты — в папках кейсов
