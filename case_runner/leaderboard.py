@@ -17,6 +17,9 @@ class SubmissionError(ValueError):
     pass
 
 
+META_KEYS = ("title", "industry", "domain", "public_code", "company")  # описание кейса едет в самом отчёте
+
+
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -69,7 +72,7 @@ def prepare(runs_dir, run_id, case, tested_on, tested_on_by_platform=None):
                 raise SubmissionError(
                     f"leaderboard.json не создан: композит неполный"
                     + (f" ({missing})" if missing else "")
-                    + ". Не отправляйте RZD-001 как завершённый замер."
+                    + f". Не отправляйте {case} как завершённый замер."
                 )
             raise SubmissionError(f"leaderboard.json не создан для запуска {run_id}")
         marker = json.loads(files[0].read_text(encoding="utf-8"))
@@ -89,8 +92,14 @@ def prepare(runs_dir, run_id, case, tested_on, tested_on_by_platform=None):
             raise SubmissionError(str(error)) from None
     if not isinstance(result, dict):
         raise SubmissionError("leaderboard.json должен содержать объект")
+    for key, limit in (("title", 256), ("industry", 128), ("domain", 128)):
+        _text(result.get(key), key, limit)
+    for key, limit in (("public_code", 64), ("company", 256)):
+        if result.get(key) is not None:
+            _text(result[key], key, limit)
+    meta = {key: result[key] for key in META_KEYS if result.get(key) is not None}
     if result.get("format") == "v2":
-        allowed = {"format", "case", "run_id", "tested_on", "tested_on_by_platform", "computed_at", "platforms"}
+        allowed = {"format", "case", "run_id", "tested_on", "tested_on_by_platform", "computed_at", "platforms", *META_KEYS}
         extra = set(result) - allowed
         if extra:
             raise SubmissionError(f"неизвестные поля leaderboard v2: {sorted(extra)}")
@@ -103,6 +112,7 @@ def prepare(runs_dir, run_id, case, tested_on, tested_on_by_platform=None):
             if not _number(score) or not 0 <= score <= 100:
                 raise SubmissionError("балл платформы должен быть числом от 0 до 100")
         payload = {
+            **meta,
             "format": "v2",
             "case": case,
             "run_id": run_id,
@@ -114,7 +124,7 @@ def prepare(runs_dir, run_id, case, tested_on, tested_on_by_platform=None):
         if marker.get("computed_at"):
             payload["computed_at"] = marker["computed_at"]
         return payload
-    extra = set(result) - {"format", "directions", "results", "coverage", "script_version", "etalon_revision"}
+    extra = set(result) - {"format", "directions", "results", "coverage", "script_version", "etalon_revision", *META_KEYS}
     if extra or result.get("format") != "v1":
         raise SubmissionError(f"неизвестная версия или поля leaderboard.json: {sorted(extra)}")
     directions, values = result.get("directions"), result.get("results")

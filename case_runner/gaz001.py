@@ -86,5 +86,7 @@ def adapt(metrics, hashes, unchanged):
             "Веса пропорционально приведены к сумме 1 из-за округления исходных весов.\n")
     if notes:
         note += "\n" + "\n".join(f"- {entry}" for entry in notes) + "\n"
-    return {"format": "v1", "script_version": "sha256:" + FILES["main.py"],
+    # метаданные временные, как и вся формула GAZ-001: отрасль и домен не подтверждены, адаптер отправляется только локально
+    return {"format": "v1", "title": "GAZ-001 (тестовый черновик)", "industry": "Не указана", "domain": "Не указан",
+            "script_version": "sha256:" + FILES["main.py"],
             "directions": directions, "results": results, "coverage": coverage}, note

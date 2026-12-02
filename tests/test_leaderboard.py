@@ -29,6 +29,7 @@ class LeaderboardTests(unittest.TestCase):
         self.out.mkdir(parents=True)
         self.result = {
             "format": "v1",
+            "title": "Тест", "industry": "Тест", "domain": "Тест",
             "directions": [
                 {"code": "a", "name": "Качество", "metric": "F1", "weight": 0.6},
                 {"code": "b", "name": "Ручной", "metric": "Оценка", "weight": 0.4, "manual": True},
@@ -214,12 +215,6 @@ class LeaderboardTests(unittest.TestCase):
             client = TestClient(app)
             self.assertEqual(client.post("/api/auth/login", json={
                 "username": "admin", "password": "test-password"
-            }).status_code, 204)
-            self.assertEqual(client.put("/api/cases/CASE-1", json={
-                "public_code": "CASE-1", "title": "Тест", "industry": "Тест", "domain": "Тест"
-            }).status_code, 204)
-            self.assertEqual(client.put("/api/cases/GAZ-001", json={
-                "public_code": "K09", "title": "Тест", "industry": "Тест", "domain": "Тест"
             }).status_code, 204)
             sock = socket.socket()
             sock.bind(("127.0.0.1", 0))

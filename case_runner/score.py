@@ -28,7 +28,8 @@ def score(case_dir, case, metrics):
     path = os.path.join(case_dir, "evaluation", "case.json")
     try:
         with open(path, encoding="utf-8") as fh:
-            rules = json.load(fh)["leaderboard"]["directions"]
+            leaderboard = json.load(fh)["leaderboard"]
+        rules = leaderboard["directions"]
     except (OSError, ValueError, KeyError):
         raise ScoreError("в evaluation/case.json нет leaderboard.directions") from None
     try:
@@ -47,7 +48,7 @@ def score(case_dir, case, metrics):
             warnings.append(f"направление {key} есть только в {'case.json' if key in ruled else 'паспорте'}")
         elif abs(passport[key] - ruled[key]) > WEIGHT_TOLERANCE:
             warnings.append(f"вес {key}: паспорт {passport[key]:.4f}, case.json {ruled[key]:.4f} — используется паспорт")
-    return {"results": results, "warnings": warnings}
+    return {"results": results, "warnings": warnings, "meta": leaderboard.get("meta")}
 
 
 def leaderboard_v2(results):

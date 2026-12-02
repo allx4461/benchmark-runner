@@ -170,6 +170,10 @@ class Run:
             json.dump(scored, fh, ensure_ascii=False, indent=2)
         self._set(case, composite=rows)
         payload, notes = leaderboard_v2(scored["results"])
+        if payload and scored.get("meta"):
+            payload = {**scored["meta"], **payload}
+        elif payload:
+            notes.append("в case.json нет leaderboard.meta (title, industry, domain): лидерборд отклонит отправку")
         for note in notes:
             self._log(case, note)
         target = os.path.join(out, "leaderboard.json")
